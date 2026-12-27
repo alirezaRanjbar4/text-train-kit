@@ -29,13 +29,15 @@ public static partial class Training
 {
     public static TrainingReport Train(string trainPath, string validationPath, string modelPath, string reportPath, int seed = 42)
     {
-        foreach (var path in new[] { modelPath, reportPath, modelPath + ".manifest.json" })
-            if (File.Exists(path) || Directory.Exists(path)) throw new InputException("Output already exists. Choose fresh model and report paths.");
-        if (Path.GetFullPath(modelPath).Equals(Path.GetFullPath(reportPath), StringComparison.OrdinalIgnoreCase))
-            throw new InputException("Model and report paths must differ.");
+        var manifestPath = modelPath + ".manifest.json";
+        var paths = new[] { modelPath, reportPath, manifestPath }.Select(Path.GetFullPath).ToArray();
+        if (paths.Distinct(StringComparer.OrdinalIgnoreCase).Count() != paths.Length)
+            throw new InputException("Model, report and manifest must use distinct paths.");
+        if (paths.Any(path => File.Exists(path) || Directory.Exists(path)))
+            throw new InputException("Output already exists. Choose fresh model and report paths.");
 
-        var train = Load(trainPath);
-        var validation = Load(validationPath);
+        var train = Load(trainPath, out var trainHash);
+        var validation = Load(validationPath, out var validationHash);
         var labels = train.Select(r => r.Label).ToHashSet(StringComparer.Ordinal);
         if (labels.Count < 2 || validation.Select(r => r.Label).Distinct(StringComparer.Ordinal).Count() < 2)
             throw new InputException("Training and validation must each contain at least two classes.");
@@ -57,17 +59,38 @@ public static partial class Training
         var predictions = ml.Data.CreateEnumerable<ModelPrediction>(scored, reuseRowObject: false).Select(row => row.Label).ToArray();
         var classification = ClassificationMetrics.Calculate(validation.Select(row => row.Label).ToArray(), predictions,
             labels.OrderBy(label => label, StringComparer.Ordinal).ToArray());
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(modelPath))!);
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(reportPath))!);
-        ml.Model.Save(model, trainView.Schema, modelPath);
-        var report = new TrainingReport("SdcaMaximumEntropy", "6.0.0", seed, train.Count, validation.Count,
-            train.GroupBy(r => r.Label).OrderBy(g => g.Key, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count()),
-            metrics.MicroAccuracy, metrics.MacroAccuracy, double.IsFinite(metrics.LogLoss) ? metrics.LogLoss : null,
-            Hash(trainPath), Hash(validationPath), Hash(modelPath), classification);
-        var json = JsonSupport.Serialize(report);
-        File.WriteAllText(reportPath, json);
-        File.WriteAllText(modelPath + ".manifest.json", json);
-        return report;
+        foreach (var path in paths) Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var created = new List<string>();
+        try
+        {
+            using var modelFile = Create(paths[0]);
+            using var reportFile = Create(paths[1]);
+            using var manifestFile = Create(paths[2]);
+            ml.Model.Save(model, trainView.Schema, modelFile);
+            modelFile.Position = 0;
+            var modelHash = Convert.ToHexString(SHA256.HashData(modelFile)).ToLowerInvariant();
+            var report = new TrainingReport("SdcaMaximumEntropy", "6.0.0", seed, train.Count, validation.Count,
+                train.GroupBy(r => r.Label).OrderBy(g => g.Key, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count()),
+                metrics.MicroAccuracy, metrics.MacroAccuracy, double.IsFinite(metrics.LogLoss) ? metrics.LogLoss : null,
+                trainHash, validationHash, modelHash, classification);
+            var json = Encoding.UTF8.GetBytes(JsonSupport.Serialize(report));
+            reportFile.Write(json);
+            manifestFile.Write(json);
+            return report;
+        }
+        catch
+        {
+            foreach (var path in created)
+                try { File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            throw;
+        }
+
+        FileStream Create(string path)
+        {
+            var stream = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+            created.Add(path);
+            return stream;
+        }
     }
 
     public static Prediction Predict(string modelPath, string text)
@@ -85,9 +108,9 @@ public static partial class Training
             .OrderByDescending(score => score.Score).ToArray());
     }
 
-    private static List<TrainingRow> Load(string path)
+    private static List<TrainingRow> Load(string path, out string hash)
     {
-        var examples = JsonSupport.Read<TextExample>(path);
+        var examples = JsonSupport.Read<TextExample>(path, out hash);
         if (examples.Any(row => string.IsNullOrWhiteSpace(row.Text) || string.IsNullOrWhiteSpace(row.Label)))
             throw new InputException("Every example must contain nonblank text and label strings.");
         var rows = examples.Select(row => new TrainingRow { Text = row.Text!, Label = row.Label!.Trim() }).ToList();
@@ -99,7 +122,6 @@ public static partial class Training
     }
 
     private static string Normalize(string value) => Whitespace().Replace(value.Normalize(NormalizationForm.FormKC).Trim().ToUpperInvariant(), " ");
-    private static string Hash(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))).ToLowerInvariant();
     [GeneratedRegex(@"\s+")]
     private static partial Regex Whitespace();
 }

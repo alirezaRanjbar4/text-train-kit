@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 namespace Tooling;
 
@@ -12,7 +14,8 @@ internal static class JsonSupport
     public static T Parse<T>(string json) where T : class
     {
         using var doc = JsonDocument.Parse(json);
-        CheckDuplicateProperties(doc.RootElement);
+        try { CheckDuplicateProperties(doc.RootElement); }
+        catch (InvalidOperationException ex) { throw new JsonException("Invalid Unicode escape in JSON.", ex); }
         return doc.RootElement.Deserialize<T>(Options) ?? throw new JsonException();
     }
     private static void CheckDuplicateProperties(JsonElement value)
@@ -29,17 +32,21 @@ internal static class JsonSupport
         else if (value.ValueKind == JsonValueKind.Array)
             foreach (var item in value.EnumerateArray()) CheckDuplicateProperties(item);
     }
-    public static List<T> Read<T>(string path) where T : class
+    public static List<T> Read<T>(string path, out string hash) where T : class
     {
         var rows = new List<T>();
         var lineNumber = 0;
-        foreach (var line in File.ReadLines(path))
+        using var digest = SHA256.Create();
+        using var stream = new CryptoStream(File.OpenRead(path), digest, CryptoStreamMode.Read);
+        using var reader = new StreamReader(stream, new UTF8Encoding(true, true), detectEncodingFromByteOrderMarks: false);
+        while (reader.ReadLine() is { } line)
         {
             lineNumber++;
             try { rows.Add(Parse<T>(line)); }
             catch (JsonException) { throw new InputException($"Invalid JSON record at line {lineNumber} in {path}."); }
         }
         if (rows.Count == 0) throw new InputException($"Dataset is empty: {path}.");
+        hash = Convert.ToHexString(digest.Hash!).ToLowerInvariant();
         return rows;
     }
 }

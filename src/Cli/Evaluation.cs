@@ -11,9 +11,12 @@ public static partial class Training
 {
     public static EvaluationReport Evaluate(string modelPath, string holdoutPath)
     {
-        var holdout = Load(holdoutPath);
+        var holdout = Load(holdoutPath, out var holdoutHash);
         var ml = new MLContext();
-        var model = ml.Model.Load(modelPath, out _);
+        using var modelFile = File.OpenRead(modelPath);
+        var modelHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(modelFile)).ToLowerInvariant();
+        modelFile.Position = 0;
+        var model = ml.Model.Load(modelFile, out _);
         var scored = model.Transform(ml.Data.LoadFromEnumerable(holdout));
         if (!scored.Schema.Any(column => column.Name == "Score") ||
             !scored.Schema["Score"].Annotations.Schema.Any(column => column.Name == "SlotNames"))
@@ -31,6 +34,6 @@ public static partial class Training
         var predictions = ml.Data.CreateEnumerable<ModelPrediction>(scored, reuseRowObject: false).Select(row => row.Label).ToArray();
         var classification = ClassificationMetrics.Calculate(holdout.Select(row => row.Label).ToArray(), predictions, labels);
         var correct = classification.ConfusionMatrix.Select((row, i) => row[i]).Sum();
-        return new("6.0.0", holdout.Count, (double)correct / holdout.Count, Hash(holdoutPath), Hash(modelPath), classification);
+        return new("6.0.0", holdout.Count, (double)correct / holdout.Count, holdoutHash, modelHash, classification);
     }
 }

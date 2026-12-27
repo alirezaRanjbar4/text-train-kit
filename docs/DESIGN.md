@@ -21,7 +21,7 @@ Each dataset must be nonempty and contain no normalized duplicate text, regardle
 
 The pipeline's single `Fit` call uses training data only. The already-fitted pipeline transforms validation rows; ML.NET supplies micro/macro accuracy and log loss (null when nonfinite), and the shared class calculator scores the same predictions. Validation data are not used to fit label/text transforms.
 
-The full fitted pipeline is saved as a ZIP. The training report is written to `--report` and, with the same JSON, `<model>.manifest.json`; the report is also printed to stdout. It includes counts, seed, ML.NET version, input/model SHA-256 hashes and class metrics. Existing artifact paths are checked before training; model/report paths must differ. Writes are sequential, without exclusive path reservation or a multi-file transaction. An I/O failure can leave partial artifacts.
+The full fitted pipeline is saved as a ZIP. The training report is written to `--report` and, with the same JSON, `<model>.manifest.json`; the report is also printed to stdout. It includes counts, seed, ML.NET version, input/model SHA-256 hashes and class metrics. The three paths are checked for collisions before training. Each file is opened with exclusive create before saving the model. On a write error the command attempts to remove only files it created. This does not guarantee atomic publication across files.
 
 ## Reloaded prediction and evaluation
 
@@ -37,7 +37,7 @@ For compatibility, `classification.validationClasses` stores counts from the dat
 
 ## Trust, reproducibility and completion boundary
 
-Keep input/model files stable during a command: loading and hashing are separate reads. Hashes identify bytes read at hashing time; they do not prove an independent holdout, absence of leakage, anonymization, or model quality. Selecting a model using validation data still calls for a separate final holdout. Seeds aid reproducibility; model bytes and numeric results can vary across runtimes/platforms.
+Training, validation and holdout hashes cover the exact UTF-8 byte stream used for parsing, including an optional BOM. Evaluation hashes and loads the ZIP through a single file handle. Keep files stable during reads. The hashes identify content and cannot demonstrate dataset independence or model quality. Selecting a model using validation data still calls for a separate final holdout. Seeds aid reproducibility; model bytes and numeric results can vary across runtimes/platforms.
 
 Load trusted ZIPs produced by this tool with compatible .NET/ML.NET dependencies. Fitted models can contain learned vocabulary and other data-derived information; omitting raw text from reports does not make every artifact safe to publish. The synthetic English/Persian examples demonstrate the workflow, not a production benchmark or a multilingual-quality guarantee.
 
