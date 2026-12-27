@@ -38,9 +38,9 @@ Check label spelling and dataset provenance. Learning a genuinely new class requ
 
 ## Existing outputs and interrupted training
 
-Choose fresh model/report destinations and leave `<model>.manifest.json` available as well. Existing files or directories at those paths are refused. Use separate paths for model, report and manifest, and put redirected stdout in another fresh file. The tool checks destinations before fitting but does not reserve them exclusively; avoid concurrent jobs targeting the same artifacts.
+Choose fresh model/report destinations and leave `<model>.manifest.json` available as well. Existing files or directories at those paths are refused. Use separate paths for model, report and manifest, and put redirected stdout in another fresh file. The command opens all three destinations with exclusive create before writing. A concurrent job using the same paths can cause a clean refusal.
 
-A write failure can leave a model or partial report behind. Inspect the run directory and use a fresh directory for the next attempt; the training command does not roll back all created files. Input datasets are not written by the tool.
+On a write failure the command attempts to clean up its newly created files. An interruption or failed cleanup can leave incomplete artifacts. Check the directory and use fresh paths on retry. Input datasets are not written by the tool.
 
 ## Model cannot load or class metadata is incompatible
 

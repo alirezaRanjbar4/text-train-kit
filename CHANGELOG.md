@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+Reject model, report and manifest path collisions, reserve outputs with exclusive create, and clean up failed writes where possible. Compute JSONL hashes during parsing and read the evaluated ZIP through one handle.
+
 ## 0.3.1 — 2026-11-23
 
 Bundle linked design/troubleshooting guides and root documents/license in the tool package. Include unchanged dependency license/notice texts from the seven restored runtime packages, with source versions and SHA-256 records. Update CLI/package/install references for the first-scope closing release; issue #4 records final release acceptance. Training, prediction, evaluation, reports and error contracts remain unchanged from 0.3.0.

@@ -14,6 +14,28 @@ public sealed class TrainingTests : IDisposable
         return path;
     }
     [Fact]
+    public void RejectsReportAliasingManifestBeforeReadingTrainingData()
+    {
+        var model = PathOf("model.zip");
+        var report = PathOf(Path.Combine(".", "model.zip.manifest.json"));
+        var error = Assert.Throws<InputException>(() => Training.Train("missing", "missing", model, report));
+        Assert.Contains("distinct", error.Message);
+        Assert.Empty(Directory.GetFiles(root));
+    }
+
+    [Theory]
+    [InlineData("model.zip.manifest.json")]
+    [InlineData("report.json")]
+    public void ExistingSidecarRemainsUntouched(string existing)
+    {
+        var path = PathOf(existing);
+        File.WriteAllText(path, "preserve");
+        Assert.Throws<InputException>(() => Training.Train("unused", "unused", PathOf("model.zip"), PathOf("report.json")));
+        Assert.Equal("preserve", File.ReadAllText(path));
+        Assert.Single(Directory.GetFiles(root));
+    }
+
+    [Fact]
     public void FitsSavesReloadsAndPredictsWithoutCloudServices()
     {
         var train = Data("train.jsonl", ("billing payment invoice", "billing"), ("invoice payment charge", "billing"), ("refund payment billing", "billing"), ("payment invoice refund", "billing"),
@@ -27,7 +49,11 @@ public sealed class TrainingTests : IDisposable
         Assert.Equal(2, report.Classification.PerClass.Count);
         Assert.Equal(1, report.Classification.ValidationClasses["billing"]);
         Assert.InRange(report.MicroAccuracy, 0, 1);
-        Assert.Equal(64, report.ModelSha256.Length);
+        static string Hash(string path) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path))).ToLowerInvariant();
+        Assert.Equal(Hash(train), report.TrainingSha256);
+        Assert.Equal(Hash(val), report.ValidationSha256);
+        Assert.Equal(Hash(model), report.ModelSha256);
+        Assert.Equal(File.ReadAllBytes(PathOf("metrics.json")), File.ReadAllBytes(model + ".manifest.json"));
         Assert.True(File.Exists(model + ".manifest.json"));
         var prediction = Training.Predict(model, "invoice payment refund");
         Assert.Equal("billing", prediction.Label);
